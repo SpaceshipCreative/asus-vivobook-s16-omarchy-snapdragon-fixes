@@ -42,7 +42,7 @@ Known problems are in **[OPEN-ISSUES.md](OPEN-ISSUES.md)**.
 | [`INSTALL-NOTES.md`](INSTALL-NOTES.md) | Getting the installer past the clock bug. |
 | [`tools/capture.sh`](tools/capture.sh) | Refreshes `files/` and `INVENTORY.md` from a running S3607NA. |
 
-Not included: Qualcomm and ASUS firmware and DSP binaries (their names, sizes and hashes are in `INVENTORY.md`; see [arewearmyet#48](https://github.com/birkskyum/arewearmyet/pull/48) for how the router firmware is extracted from the ASUS driver package), and the private libcamera and FFmpeg builds (their build scripts and patches are included). The USB4 driver source under `files/etc/kernel/vivobook-s3607na/usb4/source/` comes from the Linux kernel and is GPL-2.0.
+Not included: Qualcomm and ASUS firmware and DSP binaries (their names, sizes and hashes are in `INVENTORY.md`; see [arewearmyet#48](https://github.com/birkskyum/arewearmyet/pull/48) for how the router firmware is extracted from the ASUS driver package), and the private libcamera and FFmpeg builds (their build scripts and patches are included).
 
 ## How the fixes persist
 
@@ -78,3 +78,9 @@ git diff             # review what changed
 ```
 
 Then update the matching chapter in `catalog/`.
+
+## License
+
+[GPL-2.0-only](LICENSE), the same licence as the Linux kernel USB4 driver source in `files/etc/kernel/vivobook-s3607na/usb4/source/`.
+
+Files copied from Omarchy keep Omarchy's MIT licence. These are the installer's Snapdragon files (`files/etc/boot/hooks/pre.d/20-omarchy-qualcomm-device-trees`, `files/etc/limine-entry-tool.d/`, `files/etc/mkinitcpio.conf.d/qualcomm-*.conf` and `files/etc/systemd/system.conf.d/`), plus the camera relay and guard units, which are Omarchy's defaults with S3607NA conditions added. Firmware and DSP binaries are not in this repository, and remain under their vendors' terms.
