@@ -1,0 +1,125 @@
+#!/usr/bin/python3 -I
+"""Select the tested S3607NA tree and rebuild its USB4 driver only for compatible kernels."""
+import hashlib
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
+
+NAME = "glymur-asus-vivobook-s16-s3607na.dtb"
+PRIOR = "0ee59b8b6d2a613cf0c8a2a88deed9f0b178604de51320c028f26f33053f8ce5"
+DUAL = "fe1914660f837bdb892f12716b1e416f93a86ad238825f90093ac2c30cf812f8"
+ORIGINAL = "440E4152114C20CEE210948"
+PATCHED = "FDA057BE604069C015DA7D6"
+MOD = "thunderbolt_qcom.ko.zst"
+FW = {
+    "usb4-router-legacy.bin.xz": "0f2eb991490ce26b7d3932f2af44987f61e033f5b689e5bf7642f457a13cbb1d",
+    "usb4-router-v2.bin.xz": "2fc59d3dba382135defd85dc303052c85aefb22001f675f33ade0b7f6a52963f",
+}
+
+def require(ok,reason):
+    if not ok:
+        raise ValueError(reason)
+
+def run(*args,**kw):
+    return subprocess.check_output(args,**kw)
+
+def info(path,key):
+    return run("modinfo","-F",key,path).decode().strip()
+
+def sha(path):
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+def versions(path):
+    return sorted(run("modprobe","--show-modversions",path).splitlines())
+
+def compile_driver(kernel,source,work,stock):
+    """Test the unpatched source against the new kernel before applying the patch."""
+    d=work/"module/drivers/thunderbolt"
+    shutil.copytree(source,d)
+    built=d/"thunderbolt_qcom.ko"
+    make=["make","-s","-C",kernel/"build","M="+str(d),"-j4","modules"]
+    env=dict(PATH="/usr/bin:/usr/sbin",LANG="C.UTF-8",HOME=str(work))
+    run(*make,env=env)
+    vendor=work/"stock.ko"
+    vendor.write_bytes(run("zstd","-qdc",stock))
+    for f in (built,vendor):
+        run("objcopy","-O","binary","-j",".text",f,work/(f.name+".text"))
+    require(sha(work/(built.name+".text"))==sha(work/"stock.ko.text"),"packaged USB4 code changed")
+    require(versions(vendor)==versions(built),"control ABI mismatch")
+    run("patch","--batch","-s","-p3","--fuzz=0",cwd=d,input=(source/"usb4-redriver.patch").read_bytes())
+    run(*make,env=env)
+    result=work/"thunderbolt_qcom.ko"
+    run("objcopy","--strip-debug",built,result)
+    require(info(result,"srcversion")==PATCHED,"patched driver source changed")
+    require(versions(vendor)==versions(result) and info(vendor,"vermagic")==info(result,"vermagic"),"patched ABI mismatch")
+    return run("zstd","-q","-19","-c",result)
+
+def atomic(path,data,mode=0o644):
+    with tempfile.TemporaryDirectory(dir=path.parent) as folder:
+        tmp=Path(folder)/path.name
+        tmp.write_bytes(data)
+        tmp.chmod(mode)
+        tmp.replace(path)
+
+def ensure_driver(kernel,source):
+    release=kernel.name
+    stock=kernel/"kernel/drivers/thunderbolt"/MOD
+    local=kernel/"updates/vivobook-s3607na"/MOD
+    require(stock.is_file() and info(stock,"srcversion")==ORIGINAL,"packaged driver changed, recheck the redriver patch")
+    def resolved():
+        return Path(run("modinfo","-k",release,"-F","filename","thunderbolt_qcom").decode().strip()).resolve()
+    if local.exists():
+        require(info(local,"srcversion")==PATCHED and info(local,"vermagic")==info(stock,"vermagic"),"check USB4 override")
+        if resolved()!=local:
+            run("depmod","-a",release)
+        require(resolved()==local,"another module takes precedence")
+        return
+    require(resolved()==stock,"unexpected local USB4 driver")
+    with tempfile.TemporaryDirectory(dir="/var/tmp") as work:
+        data=compile_driver(kernel,source,Path(work),stock)
+    local.parent.mkdir(parents=True,exist_ok=True)
+    atomic(local,data)
+    try:
+        run("depmod","-a",release)
+        require(resolved()==local,"new driver not selected")
+    except BaseException:
+        local.unlink()
+        run("depmod","-a",release)
+        raise
+    print("Rebuilt the S3607NA USB4 driver for",release)
+
+def apply(conf,base,dual,firmware):
+    text=conf.read_text()
+    if "# BEGIN OMARCHY QUALCOMM DEVICE TREES" not in text:
+        return
+    if text.count(str(dual))==2:
+        return
+    require(text.count(str(base))==2 and sha(base)==PRIOR,"board tree changed, revalidate USB4 support")
+    require(sha(dual)==DUAL,"dual USB4 tree changed")
+    for filename,expected in FW.items():
+        require(hashlib.sha256(run("xz","-dc",firmware/filename)).hexdigest()==expected,"wrong firmware "+filename)
+    atomic(conf,text.replace(str(base),str(dual)).encode(),conf.stat().st_mode & 0o777)
+    print("Applied both Vivobook S3607NA USB4 routers to the HDMI and headphone tree")
+
+def main():
+    if not Path("/proc/device-tree/compatible").read_bytes().startswith(b"asus,vivobook-s16-s3607na\0"):
+        return
+    folder=Path("/etc/kernel/vivobook-s3607na")
+    kernels=[p.parent for p in Path("/usr/lib/modules").glob("*/pkgbase")
+             if p.read_text().strip()=="linux-omarchy" and (p.parent/"vmlinuz").exists()]
+    require(kernels,"no linux-omarchy kernel")
+    for kernel in kernels:
+        try:
+            ensure_driver(kernel,folder/"usb4/source")
+        except Exception as exc:
+            print(f"WARNING: USB4 redriver for {kernel.name} needs review: {exc}",file=sys.stderr)
+    apply(folder.parent/"uki.conf",folder/NAME,folder/"usb4"/NAME,Path("/usr/lib/firmware/updates/qcom/glymur/ASUSTeK/S3607NA"))
+
+if __name__=="__main__" and os.environ.get("HOOK_CALLER") in ("limine-mkinitcpio-install","omarchy-boot-rebuild"):
+    try:
+        main()
+    except Exception as exc:
+        print(f"WARNING: skipped S3607NA USB4 tree: {exc}",file=sys.stderr)

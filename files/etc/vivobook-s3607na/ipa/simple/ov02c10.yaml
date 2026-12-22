@@ -1,0 +1,16 @@
+# S3607NA test. Retain the ASUS black level and allow automatic white balance.
+# Leave red, green and blue unchanged in the colour correction stage.
+%YAML 1.1
+---
+version: 1
+algorithms:
+  - BlackLevel:
+      blackLevel: 4108
+  - Awb:
+  - Ccm:
+      ccms:
+        - ct: 6500
+          ccm: [ 1, 0, 0, 0, 1, 0, 0, 0, 1 ]
+  - Adjust:
+  - Agc:
+...

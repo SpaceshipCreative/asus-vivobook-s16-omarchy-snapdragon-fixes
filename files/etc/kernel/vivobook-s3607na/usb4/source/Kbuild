@@ -1,0 +1,6 @@
+ccflags-y := -I$(src)
+thunderbolt_qcom-y := qcom-usb4-fw.o qcom-usb4-drom.o qcom-usb4-mcu.o \
+	qcom-usb4-typec.o qcom-usb4-irq.o qcom-usb4-nhi.o qcom-usb4-startup.o \
+	qcom-usb4-events.o qcom-usb4-host.o qcom-usb4-dp.o qcom-usb4-dp-link.o \
+	qcom-usb4-pcie.o
+obj-m := thunderbolt_qcom.o

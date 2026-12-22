@@ -1,0 +1,52 @@
+#!/usr/bin/python3 -I
+"""Follow the verified media hook. Only select the tested QCC2072 tree on this board."""
+import hashlib
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+
+NAME = "glymur-asus-vivobook-s16-s3607na.dtb"
+MEDIA = "31b1d5eb52316fb3afb3f331e9425a23cd00066d78880ba432710b74b3949657"
+RADIO = "526f19ecb50518cb2122106bd8d208630480907021f84950e43c41a7bbd50e35"
+
+
+def apply(root, firmware, modules):
+    conf = root.parent / "uki.conf"
+    old, new = root/"media"/NAME, root/"qcc2072"/NAME
+    text = conf.read_text()
+    if "# BEGIN OMARCHY QUALCOMM DEVICE TREES" not in text:
+        return
+    if (text.count(str(old)), text.count(str(new))) not in ((2, 0), (0, 2)):
+        raise ValueError("recheck board selection after preceding hooks")
+    for path, expected in [(old, MEDIA), (new, RADIO)]:
+        if hashlib.sha256(path.read_bytes()).hexdigest() != expected:
+            raise ValueError("recheck "+str(path))
+    for filename in ("ornbtfw11.tlv", "ornnv11.bin", "ornbcscal11.bin"):
+        if not any((firmware/(filename+s)).is_file() for s in ("", ".xz", ".zst")):
+            raise ValueError("missing "+filename)
+    kernels = [p.parent.name for p in modules.glob("*/pkgbase")
+               if p.read_text().strip()=="linux-omarchy" and (p.parent/"vmlinuz").is_file()]
+    if not kernels:
+        raise ValueError("no linux-omarchy kernel")
+    for release in kernels:
+        aliases = subprocess.check_output(["/usr/bin/modinfo","-k",release,"-F","alias","hci_uart"], text=True)
+        if "of:N*T*Cqcom,qcc2072-bt" not in aliases.splitlines():
+            raise ValueError("no QCC2072 UART driver for "+release)
+    if str(new) in text:
+        return
+    with tempfile.TemporaryDirectory(dir=conf.parent) as work:
+        path = Path(work)/conf.name
+        path.write_text(text.replace(str(old), str(new)))
+        path.chmod(conf.stat().st_mode & 0o777)
+        path.replace(conf)
+    print("Applied Vivobook S3607NA QCC2072 Bluetooth on the verified media tree")
+
+
+if __name__=="__main__" and os.environ.get("HOOK_CALLER") in ("limine-mkinitcpio-install","omarchy-boot-rebuild"):
+    try:
+        if Path("/proc/device-tree/compatible").read_bytes().startswith(b"asus,vivobook-s16-s3607na\0"):
+            apply(Path("/etc/kernel/vivobook-s3607na"), Path("/usr/lib/firmware/qca"), Path("/usr/lib/modules"))
+    except Exception as exc:
+        print(f"WARNING: Vivobook Bluetooth override needs review: {exc}",file=sys.stderr)

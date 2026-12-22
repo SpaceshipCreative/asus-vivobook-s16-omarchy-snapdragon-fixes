@@ -1,0 +1,40 @@
+#!/usr/bin/python3 -I
+"""Use the owner's tested Iris and RGB tree only on the verified dual-router base."""
+import hashlib
+import os
+from pathlib import Path
+import sys
+import tempfile
+
+NAME = "glymur-asus-vivobook-s16-s3607na.dtb"
+USB = "fe1914660f837bdb892f12716b1e416f93a86ad238825f90093ac2c30cf812f8"
+MEDIA = "31b1d5eb52316fb3afb3f331e9425a23cd00066d78880ba432710b74b3949657"
+FIRMWARE = "131baebfe1eea19b5f801092e2b57f5f2bc4188123348d1410803f01b0530cf2"
+
+def apply(root, fw):
+    conf = root.parent / 'uki.conf'
+    old, new = root/'usb4'/NAME, root/'media'/NAME
+    text = conf.read_text()
+    if "# BEGIN OMARCHY QUALCOMM DEVICE TREES" not in text:
+        return
+    if text.count(str(old)) != 2 and text.count(str(new)) != 2:
+        raise ValueError("unrecognized board selection")
+    for path, expected in [(old, USB), (new, MEDIA), (fw, FIRMWARE)]:
+        if hashlib.sha256(path.read_bytes()).hexdigest() != expected:
+            raise ValueError(f"revalidate {path}")
+    if str(new) in text:
+        return
+    with tempfile.TemporaryDirectory(dir=conf.parent) as folder:
+        tmp = Path(folder) / conf.name
+        tmp.write_text(text.replace(str(old), str(new)))
+        tmp.chmod(conf.stat().st_mode & 0o777)
+        tmp.replace(conf)
+    print("Applied the Vivobook S3607NA Iris and front RGB camera tree")
+
+if __name__ == "__main__" and os.environ.get("HOOK_CALLER") in ("limine-mkinitcpio-install", "omarchy-boot-rebuild"):
+    try:
+        if Path("/proc/device-tree/compatible").read_bytes().startswith(b"asus,vivobook-s16-s3607na\0"):
+            apply(Path("/etc/kernel/vivobook-s3607na"),
+                  Path("/usr/lib/firmware/updates/qcom/glymur/ASUSTeK/S3607NA/qcvss8480.mbn.xz"))
+    except Exception as exc:
+        print(f"WARNING: skipped Vivobook media override: {exc}", file=sys.stderr)

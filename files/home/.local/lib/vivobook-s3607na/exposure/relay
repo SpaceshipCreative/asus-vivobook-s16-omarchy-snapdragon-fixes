@@ -1,0 +1,66 @@
+#!/usr/bin/python3 -IB
+"""On-demand startup adjustment for the S3607NA only. Preserve the stock camera relay."""
+from pathlib import Path
+import hashlib
+import os
+import sys
+import signal
+import runpy
+
+sys.path.insert(0,str(Path(__file__).resolve().parent))
+import sensor
+
+DAEMON='/usr/bin/omarchy-camera-relay-daemon'
+STOCK='2193cfd7e86464e9296099db7f074769ae3938c5dc16eac9e83aa682c5a5b77c'
+NAME='/base/soc@0/cci@ac16000/i2c-bus@1/camera@36'
+
+
+def initial_gain(exposure,gain,digital,target):
+    # Only move a cold, default sensor. Let libcamera own previously settled controls.
+    if (exposure,gain,digital)!=(2320,sensor.DEFAULT,1024):
+        return None
+    if not sensor.DEFAULT < target <= 128:
+        return None
+    return target
+
+
+def prime(target):
+    with sensor.control_node() as fd:
+        values=[sensor.read(fd,k) for k in (sensor.EXPOSURE,sensor.GAIN,sensor.DIGITAL)]
+        selected=initial_gain(*values,target)
+        if selected is not None:
+            sensor.write(fd,sensor.GAIN,selected)
+            print('OV02C10 initial gain set. Automatic exposure remains enabled.',flush=True)
+
+
+def adapt(parent,target):
+    class VivobookRelay(parent):
+        def start_input(self):
+            if not self.running_input and self.camera_name==NAME and target:
+                try:
+                    prime(target)
+                except (OSError,RuntimeError,ValueError) as problem:
+                    print('Skipping initial gain adjustment:',problem,file=sys.stderr)
+            return super().start_input()
+    return VivobookRelay
+
+
+def main():
+    if os.getenv('CAMERA_NAME') != NAME or os.getuid()==0:
+        raise SystemExit('Expected the S3607NA user relay')
+    os.environ['LIBCAMERA_PIPELINES_MATCH_LIST']='simple'
+    try:
+        target=int(os.getenv('VIVOBOOK_START_GAIN','0'))
+    except ValueError:
+        target=0
+    if hashlib.sha256(Path(DAEMON).read_bytes()).hexdigest()!=STOCK or not sensor.DEFAULT<target<=128:
+        os.execv(DAEMON,[DAEMON])
+    api=runpy.run_path(DAEMON)
+    relay=adapt(api['LiveCameraRelay'],target)()
+    signal.signal(signal.SIGTERM,relay.request_stop)
+    signal.signal(signal.SIGINT,relay.request_stop)
+    return relay.run()
+
+
+if __name__=='__main__':
+    sys.exit(main())

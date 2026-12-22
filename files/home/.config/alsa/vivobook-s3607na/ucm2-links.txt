@@ -1,0 +1,3 @@
+# ~/.config/alsa/vivobook-s3607na/ucm2 is a mirror of /usr/share/alsa/ucm2 made of symlinks.
+# The only entry that differs from the stock tree:
+conf.d/glymur/ASUSTeKCOMPUTERINC.-VivobookS16S3607NA-1.0-S3607NA.conf -> /usr/share/alsa/ucm2/Qualcomm/glymur/ASUS-Zenbook-A14-UX3407NA.conf

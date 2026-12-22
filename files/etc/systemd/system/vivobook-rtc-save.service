@@ -1,0 +1,29 @@
+[Unit]
+Description=Calibrate the Vivobook counter after network time sync
+After=systemd-timesyncd.service
+ConditionVirtualization=!container
+ConditionPathExists=/run/systemd/timesync/synchronized
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 -IB /usr/local/lib/vivobook-rtc.py save
+StateDirectory=vivobook-rtc
+StateDirectoryMode=0700
+UMask=0077
+TimeoutStartSec=5s
+CapabilityBoundingSet=
+NoNewPrivileges=yes
+PrivateDevices=yes
+PrivateTmp=disconnected
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_UNIX
+RestrictNamespaces=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service @clock
+
+[Install]
+WantedBy=multi-user.target

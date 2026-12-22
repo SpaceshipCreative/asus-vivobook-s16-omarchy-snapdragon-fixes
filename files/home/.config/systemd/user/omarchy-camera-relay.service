@@ -1,0 +1,24 @@
+[Unit]
+ConditionPathExists=/sys/firmware/devicetree/base/soc@0/cci@ac16000/i2c-bus@1/camera@36/rotation
+ConditionPathExists=/sys/firmware/devicetree/base/soc@0/cci@ac16000/i2c-bus@1/camera@36/leds
+ConditionPathExists=/etc/vivobook-s3607na/ipa/simple/ov02c10.yaml
+Description=Omarchy webcam relay and image tuning
+# Open the v4l2loopback output side before WirePlumber probes V4L2 devices at
+# login so WirePlumber immediately sees Video Capture and exposes the webcam
+# without needing a root udevadm trigger.
+Before=wireplumber.service
+ConditionPathExists=%E/omarchy/camera-relay.env
+
+[Service]
+Type=simple
+Slice=session.slice
+# Wait for logind uaccess grants on /dev/video* and /dev/media* before opening.
+ExecStartPre=-/usr/bin/omarchy-hw-wait-camera-access
+ExecStart=/usr/bin/omarchy-camera-relay
+ExecStartPost=-/usr/bin/omarchy-camera-relay --wait-ready
+TimeoutStartSec=10
+Restart=on-failure
+RestartSec=2
+
+[Install]
+WantedBy=pipewire.service

@@ -1,0 +1,4 @@
+# S3607NA external DP-1, DP-2 and HDMI only. Match controllers across renumbering.
+SUBSYSTEM=="i2c-dev", KERNEL=="i2c-[0-9]*", ATTR{name}=="dpu_dp_aux", DEVPATH=="/devices/platform/soc@0/ae00000.display-subsystem/af54000.displayport-controller/i2c-*/i2c-dev/i2c-*", TAG+="uaccess"
+SUBSYSTEM=="i2c-dev", KERNEL=="i2c-[0-9]*", ATTR{name}=="dpu_dp_aux", DEVPATH=="/devices/platform/soc@0/ae00000.display-subsystem/af5c000.displayport-controller/i2c-*/i2c-dev/i2c-*", TAG+="uaccess"
+SUBSYSTEM=="i2c-dev", KERNEL=="i2c-[0-9]*", ATTR{name}=="dpu_dp_aux", DEVPATH=="/devices/platform/soc@0/ae00000.display-subsystem/af64000.displayport-controller/i2c-*/i2c-dev/i2c-*", TAG+="uaccess"

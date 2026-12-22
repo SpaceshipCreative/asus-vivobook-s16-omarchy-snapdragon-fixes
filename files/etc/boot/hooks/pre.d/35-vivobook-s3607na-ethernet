@@ -1,0 +1,81 @@
+#!/usr/bin/python3 -I
+"""Select the tested dual USB4 PCIe tree after the S3607NA Bluetooth hook."""
+import hashlib
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+
+NAME = "glymur-asus-vivobook-s16-s3607na.dtb"
+BASE = "526f19ecb50518cb2122106bd8d208630480907021f84950e43c41a7bbd50e35"
+TESTED = "e34930e2f4fdc88ddb69e48cd6c0da0318b97be5a211d5a37dc0a09c2f73cec5"
+POLICY = Path("/etc/limine-entry-tool.d/qualcomm-snapdragon.conf")
+
+
+def require(ok, reason):
+    if not ok:
+        raise ValueError(reason)
+
+
+def compatible(modules, policy):
+    # The packaged kernel defaults to passthrough. Keep the verified Limine override.
+    require(hashlib.sha256(policy.read_bytes()).hexdigest() ==
+            "3aed71539bf84efa24442270469603b5e243277022e1e44c3e7e452affb7b035",
+            "recheck the iommu.passthrough=0 boot policy")
+    kernels = [p.parent for p in modules.glob("*/pkgbase")
+               if p.read_text().strip() == "linux-omarchy" and (p.parent/"vmlinuz").is_file()]
+    require(kernels, "missing linux-omarchy kernel")
+    for kernel in kernels:
+        config = set((kernel/"build/.config").read_text().splitlines())
+        for key in ("PCIE_QCOM_USB4", "HOTPLUG_PCI_PCIE", "PCI_MSI", "ARM_SMMU_V3"):
+            require("CONFIG_"+key+"=y" in config, f"check {key} for {kernel.name}")
+
+        def info(module, field):
+            return subprocess.check_output(
+                ["/usr/bin/modinfo", "-k", kernel.name, "-F", field, module], text=True).strip()
+
+        require(info("thunderbolt_qcom", "srcversion") == "FDA057BE604069C015DA7D6",
+                "USB4 driver changed for "+kernel.name)
+        require("pci:v00008086d00005502sv*sd*bc*sc*i*" in info("igc", "alias").splitlines(),
+                "missing TS4 Ethernet driver for "+kernel.name)
+
+
+def apply(root, modules=Path("/usr/lib/modules"), policy=POLICY):
+    conf = root.parent/"uki.conf"
+    old, new = root/"qcc2072"/NAME, root/"ethernet"/NAME
+    text = conf.read_text()
+    if "# BEGIN OMARCHY QUALCOMM DEVICE TREES" not in text:
+        return
+    primary = [s.removeprefix("DeviceTree=") for s in text.splitlines() if s.startswith("DeviceTree=")]
+    auto = [s.removeprefix("DeviceTreeAuto=").split() for s in text.splitlines() if s.startswith("DeviceTreeAuto=")]
+    require(len(primary) == len(auto) == 1 and primary[0] in (str(old), str(new))
+            and [s for s in auto[0] if s.endswith("/"+NAME)] == primary
+            and text.count(str(old))+text.count(str(new)) == 2, "review preceding board selections")
+    require(hashlib.sha256(old.read_bytes()).hexdigest() == BASE, "Bluetooth base tree changed")
+    try:
+        require(hashlib.sha256(new.read_bytes()).hexdigest() == TESTED, "Ethernet tree changed")
+        compatible(modules, policy)
+        target = new
+    except Exception as exc:
+        print(f"WARNING: retaining the prior S3607NA tree without PCIe tunneling: {exc}", file=sys.stderr)
+        target = old
+    if primary[0] == str(target):
+        return
+    with tempfile.TemporaryDirectory(dir=conf.parent) as folder:
+        staged = Path(folder)/conf.name
+        staged.write_text(text.replace(primary[0], str(target)))
+        staged.chmod(conf.stat().st_mode & 0o777)
+        staged.replace(conf)
+    print("Selected Vivobook S3607NA device tree", target)
+
+
+if __name__ == "__main__" and os.environ.get("HOOK_CALLER") in ("limine-mkinitcpio-install", "omarchy-boot-rebuild"):
+    if Path("/proc/device-tree/compatible").read_bytes().startswith(b"asus,vivobook-s16-s3607na\0"):
+        try:
+            apply(Path("/etc/kernel/vivobook-s3607na"))
+        except Exception as exc:
+            print(f"WARNING: S3607NA USB4 PCIe selection needs review: {exc}", file=sys.stderr)
+            # Leave an unfamiliar upstream selection alone. Never build a stale override.
+            if "/vivobook-s3607na/ethernet/" in Path("/etc/kernel/uki.conf").read_text():
+                sys.exit(100)

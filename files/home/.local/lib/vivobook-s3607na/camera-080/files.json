@@ -1,0 +1,12 @@
+{
+  "launch": "c4014d2da59f75951d33f3d2caabdd27517c502123eb57bbe65906734f54ddc2",
+  "lib/libcamera-base.so.0.8.0": "c4be0555f9e638cd5a176d5b1b4b25ab799b5b636bf9019387a83d0c4314534d",
+  "lib/libcamera.so.0.8.0": "08d95dad4b0e0d3130437b589580c617c4f13f2b1e82de9a416a99cbaca5b97d",
+  "lib/libcamera-base.so.0.8": "c4be0555f9e638cd5a176d5b1b4b25ab799b5b636bf9019387a83d0c4314534d",
+  "lib/libcamera.so.0.8": "08d95dad4b0e0d3130437b589580c617c4f13f2b1e82de9a416a99cbaca5b97d",
+  "share/libcamera/ipa/softisp/ov02c10.yaml": "011a248746c7fde215d20920d06d5b5a00f2d7d9eec8fe7e0897f4189dfcb649",
+  "libexec/libcamera/softisp_ipa_proxy": "1a80a373febe9fe737dc8de373fd3995d5d1a609beec219621ee15a231b0f339",
+  "lib/gstreamer-1.0/libgstlibcamera.so": "de805d91d3caa15c3d645a8d59b2998d11d95d38df7c45726c89ad3f81d8cc51",
+  "lib/libcamera/ipa/ipa_softisp.so": "ec8acc2d3cb31d2697cf06b8555779778a2da3907383aec3bcdc7099bf6e803e",
+  "lib/libcamera/ipa/ipa_softisp.so.sign": "59b978fd141fb24f9927fc0e8705c5a6b643c1bf97379b9e74e8f2c02583faea"
+}

@@ -1,0 +1,71 @@
+#!/usr/bin/python3 -I
+"""Apply the S3607NA HDMI clock fix after Omarchy refreshes its UKI tree list."""
+import os
+import re
+import subprocess
+import sys
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+NAME = "glymur-asus-vivobook-s16-s3607na.dtb"
+STOCK = Path("/boot/dtbs/linux-omarchy/qcom") / NAME
+CONF = Path("/etc/kernel/uki.conf")
+LOCAL = CONF.parent / NAME
+TOOLS = Path("/usr/src/linux-omarchy/scripts/dtc")
+
+# The third PHY is wired to the HDMI bridge. Its USB controller is disabled,
+# so com_aux is unavailable. Keep AUX, TCSR USB4_2 reference and PIPE.
+OVERLAY = b"""/dts-v1/;
+/plugin/;
+&usb_2_qmpphy {
+    clocks = <&gcc 346>, <&tcsr 12>, <&gcc 349>;
+    clock-names = "aux", "ref", "usb3_pipe";
+};
+"""
+
+def decode(path):
+    return subprocess.check_output([TOOLS / "dtc", "-qq", "-I", "dtb", "-O", "dts", path], text=True)
+
+def fix(stock, conf, local):
+    config = conf.read_text()
+    if "# BEGIN OMARCHY QUALCOMM DEVICE TREES" not in config or str(stock) not in config:
+        return
+    original = decode(stock)
+    if 'compatible = "asus,vivobook-s16-s3607na", "qcom,glymur";' not in original:
+        raise ValueError("unexpected board")
+    phy = original.split("usb_2_qmpphy: phy@88e1000 {", 1)[1].split("};", 1)[0]
+    if '"com_aux"' not in phy:
+        return  # The packaged tree has dropped this clock. Prefer it.
+    usb = original.split("usb_2: usb@a000000 {", 1)[1].split("};", 1)[0]
+    if 'status = "disabled";' not in usb or 'clock-names = "aux", "ref", "com_aux", "usb3_pipe";' not in phy:
+        raise ValueError("USB controller or PHY layout changed")
+    # Match the old clock IDs while allowing phandles to change on updates.
+    expected_phy, n = re.subn(
+        r"clocks = <(0x[0-9a-f]+) 0x15a (0x[0-9a-f]+) 0x0?c \1 0x15c \1 0x15d>;",
+        r"clocks = <\1 0x15a \2 0x0c \1 0x15d>;", phy)
+    if n != 1:
+        raise ValueError("PHY clocks changed")
+    expected = original.replace(phy, expected_phy.replace('"com_aux", ', ''), 1)
+
+    with TemporaryDirectory(dir=conf.parent) as tmp:
+        overlay, output = Path(tmp) / "hdmi.dtbo", Path(tmp) / NAME
+        subprocess.run([TOOLS / "dtc", "-@", "-O", "dtb", "-o", overlay, "-"], input=OVERLAY, check=True)
+        subprocess.run([TOOLS / "fdtoverlay", "-i", stock, "-o", output, overlay], check=True)
+        if decode(output) != expected:
+            raise ValueError("unexpected changes outside the HDMI clock pair")
+        # Both the SMBIOS match (.dtbauto) and the fallback (.dtb) must agree.
+        updated = Path(tmp) / "uki.conf"
+        updated.write_text(config.replace(str(stock), str(local)))
+        updated.chmod(conf.stat().st_mode & 0o777)
+        output.chmod(0o644)
+        output.replace(local)
+        updated.replace(conf)
+    print("Applied Vivobook S3607NA HDMI clocks to the boot image configuration")
+
+if __name__ == "__main__" and os.environ.get("HOOK_CALLER") in ("limine-mkinitcpio-install", "omarchy-boot-rebuild"):
+    try:
+        if Path("/proc/device-tree/compatible").read_bytes().split(b"\0")[0] == b"asus,vivobook-s16-s3607na":
+            fix(STOCK, CONF, LOCAL)
+    except Exception as error:
+        # A changed package must still be able to boot with Omarchy's own tree.
+        print(f"WARNING: skipped Vivobook HDMI overlay: {error}", file=sys.stderr)

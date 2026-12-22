@@ -1,0 +1,4 @@
+machines:
+  "ASUS Vivobook S16 (S3607NA)":
+    DSP_LIBRARY_PATH: glymur/ASUSTeK/S3607NA/local-dsp
+    CDSP_ARCH: v81

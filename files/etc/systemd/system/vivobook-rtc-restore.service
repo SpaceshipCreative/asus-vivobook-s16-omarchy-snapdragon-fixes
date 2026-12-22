@@ -1,0 +1,30 @@
+[Unit]
+Description=Restore approximate offline UTC from the Vivobook PMIC counter
+DefaultDependencies=no
+After=local-fs.target
+Before=systemd-timesyncd.service time-set.target sysinit.target shutdown.target
+Conflicts=shutdown.target
+ConditionVirtualization=!container
+ConditionPathExists=/var/lib/vivobook-rtc/anchor.json
+ConditionPathExists=!/run/systemd/timesync/synchronized
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 -IB /usr/local/lib/vivobook-rtc.py restore
+TimeoutStartSec=3s
+CapabilityBoundingSet=CAP_SYS_TIME
+NoNewPrivileges=yes
+PrivateDevices=yes
+PrivateTmp=disconnected
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_UNIX
+RestrictNamespaces=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service @clock
+
+[Install]
+WantedBy=sysinit.target

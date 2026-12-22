@@ -1,0 +1,53 @@
+--- a/libavcodec/v4l2_m2m.h
++++ b/libavcodec/v4l2_m2m.h
+@@ -43,6 +43,7 @@
+ typedef struct V4L2m2mContext {
+     char devname[PATH_MAX];
+     int fd;
++    int is_iris;
+ 
+     /* the codec context queues */
+     V4L2Context capture;
+--- a/libavcodec/v4l2_m2m.c
++++ b/libavcodec/v4l2_m2m.c
+@@ -78,6 +78,8 @@
+     if (ret < 0)
+         return ret;
+ 
++    s->is_iris = !strcmp((const char *)cap.driver, "iris_driver");
++
+     av_log(log_ctx, probe ? AV_LOG_DEBUG : AV_LOG_INFO,
+                      "driver '%s' on card '%s' in %s mode\n", cap.driver, cap.card,
+                      v4l2_mplane_video(&cap) ? "mplane" :
+--- a/libavcodec/v4l2_m2m_dec.c
++++ b/libavcodec/v4l2_m2m_dec.c
+@@ -22,6 +22,7 @@
+  */
+ 
+ #include <linux/videodev2.h>
++#include <poll.h>
+ #include <sys/ioctl.h>
+ #include "libavutil/pixfmt.h"
+ #include "libavutil/pixdesc.h"
+@@ -49,6 +50,21 @@
+             av_log(avctx, AV_LOG_DEBUG, "VIDIOC_STREAMON on output context\n");
+             return ret;
+         }
++
++        /* Iris can finish CAPTURE setup before parsing the first SPS.
++         * Wait for the initial format event before allocating buffers.
++         * Leave it queued for v4l2_handle_event(). Some streams require
++         * further input, so bound the wait and preserve normal handling. */
++        if (s->is_iris && avctx->codec_id == AV_CODEC_ID_H264) {
++            struct pollfd pfd = { .fd = s->fd, .events = POLLPRI };
++            ret = poll(&pfd, 1, 500);
++            if (ret > 0 && (pfd.revents & POLLPRI))
++                av_log(avctx, AV_LOG_DEBUG,
++                       "Iris initial format event ready before CAPTURE setup\n");
++            else
++                av_log(avctx, AV_LOG_WARNING,
++                       "Iris initial event unavailable, continuing decoder setup\n");
++        }
+     }
+ 
+     if (capture->streamon)

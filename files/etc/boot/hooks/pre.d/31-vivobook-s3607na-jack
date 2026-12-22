@@ -1,0 +1,62 @@
+#!/usr/bin/python3 -I
+"""Add the Vivobook S16 headset after the Qualcomm list and HDMI hooks."""
+from pathlib import Path
+from tempfile import TemporaryDirectory
+import os, subprocess, sys
+
+directory = Path("/etc/kernel")
+name = "glymur-asus-vivobook-s16-s3607na.dtb"
+stock = Path("/boot/dtbs/linux-omarchy/qcom") / name
+audio = directory / "vivobook-s3607na"
+firmware = Path("/usr/lib/firmware/updates/qcom/glymur/GLYMUR-ASUS-Zenbook-A14-UX3407NA-tplg.bin")
+tools = Path("/usr/src/linux-omarchy/scripts/dtc")
+
+def decode(path):
+    return subprocess.check_output([tools / "dtc", "-qq", "-I", "dtb", "-O", "dts", path], text=True)
+
+def apply(conf, hdmi, packaged, folder, topology):
+    text = conf.read_text()
+    if "# BEGIN OMARCHY QUALCOMM DEVICE TREES" not in text:
+        return
+    base = next((p for p in (hdmi, packaged) if str(p) in text), None)
+    if not base:
+        return
+    source = decode(base)
+    if 'compatible = "asus,vivobook-s16-s3607na", "qcom,glymur";' not in source:
+        raise ValueError("wrong device tree")
+    if "wcd-playback-dai-link" in source or "sdw20217011000" in source:
+        return  # Prefer package support once it arrives.
+    for value in ('model = "GLYMUR-ASUS-Zenbook-A14-UX3407NA";', 'swr1: soundwire@6a80000 {',
+                  'swr2: soundwire@7630000 {', 'vreg_l15b0: ldo15 {', 'vreg_l18b0: ldo18 {',
+                  'audio-routing = "SpkrLeft IN", "WSA WSA_SPK1 OUT", "SpkrRight IN", "WSA WSA_SPK2 OUT", "VA DMIC0", "vdd-micb", "VA DMIC1", "vdd-micb";'):
+        if value not in source:
+            raise ValueError("recheck board audio layout")
+    if 'pins = "gpio191"' in source or 'vreg_bob1_e0:' in source:
+        raise ValueError("recheck reset pin and mic supply")
+    if not topology.is_file():
+        raise ValueError("missing four-stream AudioReach topology")
+    for node in ("swr1: soundwire@6a80000", "swr2: soundwire@7630000"):
+        if 'status = "disabled";' not in source.split(node,1)[1].split("};",1)[0]:
+            raise ValueError("SoundWire configuration changed")
+    with TemporaryDirectory(dir=folder) as tmp:
+        result = Path(tmp) / name
+        subprocess.run([tools / "fdtoverlay", "-i", base, "-o", result, folder/"headset.dtbo"], check=True)
+        out = decode(result)
+        if not all(v in out for v in ('wcd-playback-dai-link', 'wcd-capture-dai-link', 'sdw20217011000', 'wsa-dai-link', 'va-dai-link')):
+            raise ValueError("missing audio links")
+        if 'hw-test-tree;' in out:
+            raise ValueError("unexpected test marker")
+        updated = Path(tmp)/"uki.conf"
+        updated.write_text(text.replace(str(base),str(folder/name)))
+        updated.chmod(conf.stat().st_mode & 0o777)
+        result.chmod(0o644)
+        result.replace(folder/name)
+        updated.replace(conf)
+    print("Applied Vivobook S3607NA headphone and headset routes")
+
+if __name__ == "__main__" and os.environ.get("HOOK_CALLER") in ("limine-mkinitcpio-install", "omarchy-boot-rebuild"):
+    try:
+        if Path("/proc/device-tree/compatible").read_bytes().split(b"\0")[0] == b"asus,vivobook-s16-s3607na":
+            apply(directory/"uki.conf", directory/name, stock, audio, firmware)
+    except Exception as error:
+        print(f"WARNING: skipped Vivobook headset overlay: {error}", file=sys.stderr)

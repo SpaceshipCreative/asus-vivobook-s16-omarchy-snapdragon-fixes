@@ -1,0 +1,124 @@
+#!/usr/bin/python3 -I
+"""S3607NA external display brightness. Resolve each connected DDC link directly."""
+import fcntl
+import hashlib
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+import time
+
+DRM = Path("/sys/class/drm")
+I2C = Path("/sys/class/i2c-dev")
+DISPLAY = Path("/sys/devices/platform/soc@0/ae00000.display-subsystem")
+DEV = Path("/dev")
+PORTS = {"DP-1": "af54000", "DP-2": "af5c000", "HDMI-A-1": "af64000"}
+
+
+def require(ok):
+    if not ok:
+        raise ValueError("unavailable")
+
+
+def resolve(port):
+    require(port in PORTS)
+    node, = DRM.glob("card[0-9]*-" + port)
+    require((node/"status").read_text().strip() == "connected")
+    bus = (node/"ddc").resolve(strict=True)
+    require(bus.parent == DISPLAY/(PORTS[port]+".displayport-controller"))
+    require(re.fullmatch("i2c-[0-9]+", bus.name))
+    aux = I2C/bus.name
+    require(aux.resolve(strict=True) == bus/"i2c-dev"/bus.name)
+    require((aux/"name").read_text().strip() == "dpu_dp_aux")
+    require(os.access(DEV/bus.name, os.R_OK | os.W_OK))
+    edid = (node/"edid").read_bytes()
+    require(len(edid) >= 128 and edid[:8] == b"\x00\xff\xff\xff\xff\xff\xff\x00"
+            and sum(edid[:128]) % 256 == 0)
+    return bus.name[4:], hashlib.sha256(edid).hexdigest()
+
+
+def ddc(bus, *args):
+    return subprocess.check_output(
+        ["/usr/bin/ddcutil", "--bus", bus, "--skip-ddc-checks", *args],
+        stderr=subprocess.DEVNULL, timeout=5, text=True)
+
+
+def now():
+    # Include time asleep. A monitor can change while the laptop is suspended.
+    return time.clock_gettime(time.CLOCK_BOOTTIME)
+
+
+def operate(port, step, state):
+    bus, fingerprint = resolve(port)
+    cache = state.read().split()
+    # Ignore legacy entries. They used a different clock and refreshed on hits.
+    key = ["v2", bus, fingerprint]
+    age = float("inf")
+    if len(cache) == 6 and cache[:3] == key:
+        sampled = float(cache[3])
+        age = now() - sampled
+    direct = step and re.fullmatch(r"[0-9]+%", step)
+    # Coalesce concurrent reads. Only cache the range for absolute slider moves.
+    if 0 <= age < (10 if direct else 0.25):
+        current, maximum = map(int, cache[4:])
+    else:
+        state.seek(0)
+        state.truncate()
+        reply = ddc(bus, "getvcp", "10", "--brief")
+        match = re.search(r"(?im)^VCP\s+(?:0x)?10\s+C\s+([0-9]+)\s+([0-9]+)\s*$", reply)
+        require(match)
+        current, maximum = map(int, match.groups())
+        sampled = now()
+        if not step:
+            require(resolve(port) == (bus, fingerprint))
+    require(0 <= current <= maximum <= 65535 and maximum > 0)
+    percent = (current * 100 + maximum // 2) // maximum
+    if step:
+        amount = int(step.strip("+%-"))
+        if direct:
+            target = amount
+        elif step.startswith("+"):
+            target = percent + (1 if amount == 5 and percent < 5 else amount)
+        else:
+            target = percent - (1 if amount == 5 and percent <= 5 else amount)
+        percent = min(100, max(1, target))
+        current = (percent * maximum + 50) // 100
+        state.seek(0)
+        state.truncate()
+        require(resolve(port) == (bus, fingerprint))
+        ddc(bus, "--noverify", "setvcp", "10", str(current))
+        require(resolve(port) == (bus, fingerprint))
+    # Only a successful getvcp refreshes the age of either cached value.
+    state.seek(0)
+    state.truncate()
+    state.write(f"v2 {bus} {fingerprint} {sampled} {current} {maximum}\n")
+    state.flush()
+    return percent
+
+
+def main(args):
+    require(len(args) in (1, 2) and args[0] in PORTS)
+    port = args[0]
+    step = args[1] if len(args) == 2 else ""
+    require(not step or re.fullmatch(r"(?:\+?[0-9]{1,3}%|[0-9]{1,3}%-)", step))
+    runtime = Path(os.getenv("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}")
+    require(runtime.is_absolute() and runtime.stat().st_uid == os.getuid()
+            and runtime.stat().st_mode & 0o077 == 0)
+    path = runtime/("s3607na-ddc-"+port)
+    fd = os.open(path, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
+    with os.fdopen(fd, "r+") as state:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        try:
+            return operate(port, step, state)
+        except Exception:
+            state.seek(0)
+            state.truncate()
+            raise
+
+
+if __name__ == "__main__":
+    try:
+        print(main(sys.argv[1:]))
+    except (ValueError, OSError, subprocess.SubprocessError):
+        sys.exit(1)
